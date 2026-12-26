@@ -38,6 +38,7 @@ impl LockedString {
     pub fn truncate(&mut self, len: usize) {
         self.buf.expose_mut()[len..].fill(0);
         self.len = len;
+        self.too_long &= len > 0;
     }
 
     pub fn finish(mut self) -> io::Result<ShroudedString> {

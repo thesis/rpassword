@@ -5,7 +5,7 @@
 
 #![cfg(all(target_family = "unix", not(target_family = "wasm")))]
 
-use rpassword::{ConfigBuilder, read_password_with_config};
+use rpassword::{ConfigBuilder, prompt_password_with_config, read_password_with_config};
 use std::ffi::CStr;
 use std::io::ErrorKind;
 use std::mem::MaybeUninit;
@@ -31,8 +31,7 @@ extern "C" fn record_local_flags(_: libc::c_int) {
     }
 }
 
-#[test]
-fn ctrl_c_restores_terminal_before_raising_sigint() {
+fn open_pty() -> (libc::c_int, libc::c_int, String) {
     let (mut master, mut slave) = (-1, -1);
     let opened = unsafe {
         libc::openpty(
@@ -53,6 +52,12 @@ fn ctrl_c_restores_terminal_before_raising_sigint() {
         .to_str()
         .unwrap()
         .to_owned();
+    (master, slave, path)
+}
+
+#[test]
+fn ctrl_c_restores_terminal_before_raising_sigint() {
+    let (master, slave, path) = open_pty();
 
     TERMINAL_FD.store(slave, Ordering::SeqCst);
     let handler = record_local_flags as extern "C" fn(libc::c_int) as libc::sighandler_t;
@@ -93,4 +98,35 @@ fn ctrl_c_restores_terminal_before_raising_sigint() {
         "terminal flags were not restored when SIGINT was raised"
     );
     assert_eq!(local_flags(slave) & watched, before);
+}
+
+#[test]
+fn the_prompt_appears_with_echo_off() {
+    struct FlagsAtPrompt {
+        terminal: libc::c_int,
+        seen: Vec<libc::tcflag_t>,
+    }
+    impl std::io::Write for FlagsAtPrompt {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.seen.push(local_flags(self.terminal));
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let (master, slave, path) = open_pty();
+    let mut output = FlagsAtPrompt {
+        terminal: slave,
+        seen: Vec::new(),
+    };
+    // Typed ahead: the pty keeps it for the read.
+    assert_eq!(unsafe { libc::write(master, b"\r".as_ptr().cast(), 1) }, 1);
+    let config = ConfigBuilder::new()
+        .input_file_path(path.as_str())
+        .output_writer(&mut output)
+        .build();
+    prompt_password_with_config("Password: ", config).unwrap();
+    assert_eq!(output.seen[0] & libc::ECHO, 0);
 }

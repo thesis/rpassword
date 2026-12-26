@@ -32,9 +32,7 @@
 //! println!("Your password is {}", password.expose());
 //! ```
 
-use std::fs::OpenOptions;
 use std::io;
-use std::io::Write;
 
 mod config;
 mod feedback;
@@ -57,7 +55,7 @@ mod wasm;
 #[cfg(target_family = "wasm")]
 use wasm::*;
 
-use crate::config::{OutputTarget, PasswordFeedback};
+use crate::config::PasswordFeedback;
 use crate::feedback::FeedbackState;
 pub use config::{Config, ConfigBuilder};
 pub use shrouded::{Expose, ShroudedString};
@@ -143,6 +141,8 @@ trait RawPasswordInput {
                 // Ctrl-D: EOF when empty
                 CTRL_D => {
                     if state.is_empty() {
+                        let output = state.abort();
+                        self.write_output(output.as_str())?;
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::UnexpectedEof,
                             "unexpected end of file",
@@ -214,23 +214,16 @@ pub fn prompt_password(prompt: impl ToString) -> std::io::Result<ShroudedString>
 /// Prompts and then reads a password using the given config
 pub fn prompt_password_with_config(
     prompt: impl ToString,
-    mut config: Config<'_>,
+    config: Config<'_>,
 ) -> std::io::Result<ShroudedString> {
-    let prompt = prompt.to_string();
-    match &mut config.output {
-        OutputTarget::FilePath(path) => {
-            let mut output = OpenOptions::new().write(true).open(path)?;
-            output.write_all(prompt.as_bytes())?;
-            output.flush()?;
-        }
-        OutputTarget::Writer(writer) => {
-            writer.write_all(prompt.as_bytes())?;
-            writer.flush()?;
-        }
-        OutputTarget::Void => {}
+    let password_feedback = config.password_feedback;
+    let mut raw_mode_input = RawModeInput::new(config)?;
+    // Before the prompt is shown, so nothing typed at it is echoed.
+    if raw_mode_input.needs_terminal_configuration() {
+        raw_mode_input.apply_terminal_configuration()?;
     }
-
-    read_password_with_config(config)
+    raw_mode_input.write_output(&prompt.to_string())?;
+    raw_mode_input.read_password(password_feedback)
 }
 
 #[cfg(test)]
@@ -238,7 +231,7 @@ mod tests {
     use super::*;
     use shrouded::Expose;
     use std::fs;
-    use std::io::{self, Cursor};
+    use std::io::{self, Cursor, Write};
 
     #[test]
     fn test_read_password_with_config_with_input_file() {
@@ -698,5 +691,20 @@ mod tests {
         };
         assert_eq!(read(512).unwrap().expose(), "é".repeat(512));
         assert_eq!(read(513).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn clearing_a_password_that_does_not_fit_starts_over() {
+        let read = |typed: String| {
+            let config = ConfigBuilder::new()
+                .input_data(typed)
+                .output_discard()
+                .build();
+            read_password_with_config(config)
+        };
+        let long = "x".repeat(1025);
+        assert_eq!(read(format!("{long}\x15ok\n")).unwrap().expose(), "ok");
+        // The characters that did not fit are lost, so this stays an error.
+        assert!(read(format!("{long}\x7F\x7F\n")).is_err());
     }
 }

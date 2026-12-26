@@ -13,6 +13,9 @@ and track upstream.
   `String`.
 * **On Unix, input left unread when a prompt ends is discarded.** After a
   paste of several lines, upstream leaves the rest for the shell to run.
+* **Echo is off before the prompt shows.** Upstream shows the prompt
+  first, so what is typed in between appears on the screen.
+* **Ctrl-D ends the prompt's line**, as Enter and Ctrl-C do.
 
 The character being decoded still passes through ordinary memory, one at
 a time.
