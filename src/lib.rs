@@ -3,19 +3,21 @@
 //!
 //! Here's how you can read a password:
 //! ```no_run
+//! use rpassword::Expose;
 //! let password = rpassword::read_password().unwrap();
-//! println!("Your password is {}", password);
+//! println!("Your password is {}", password.expose());
 //! ```
 //!
 //! You can also prompt for a password:
 //! ```no_run
+//! use rpassword::Expose;
 //! let password = rpassword::prompt_password("Your password: ").unwrap();
-//! println!("Your password is {}", password);
+//! println!("Your password is {}", password.expose());
 //! ```
 //!
 //! For testing or custom use-cases, you can use `read_password_with_config` and `prompt_password_with_config`:
 //! ```
-//! use std::io::{Cursor, Write};
+//! use rpassword::Expose;
 //!
 //! let config = rpassword::ConfigBuilder::new()
 //!     // Default input is the console, but we can pass any file path or raw data
@@ -27,15 +29,14 @@
 //!     .build();
 //!
 //! let password = rpassword::read_password_with_config(config).unwrap();
-//! println!("Your password is {}", password);
+//! println!("Your password is {}", password.expose());
 //! ```
 
-use std::fs::OpenOptions;
 use std::io;
-use std::io::Write;
 
 mod config;
 mod feedback;
+mod locked;
 
 #[cfg(all(target_family = "unix", not(target_family = "wasm")))]
 mod unix;
@@ -54,9 +55,10 @@ mod wasm;
 #[cfg(target_family = "wasm")]
 use wasm::*;
 
-use crate::config::{OutputTarget, PasswordFeedback};
+use crate::config::PasswordFeedback;
 use crate::feedback::FeedbackState;
 pub use config::{Config, ConfigBuilder};
+pub use shrouded::{Expose, ShroudedString};
 
 const BACKSPACE: char = '\x08';
 const DEL: char = '\x7F';
@@ -74,12 +76,15 @@ trait RawPasswordInput {
     fn send_signal_sigint(&mut self) -> std::io::Result<()>;
 
     /// Reads a password from the console using the given config
-    fn read_password(&mut self, password_feedback: PasswordFeedback) -> std::io::Result<String> {
+    fn read_password(
+        &mut self,
+        password_feedback: PasswordFeedback,
+    ) -> std::io::Result<ShroudedString> {
         if self.needs_terminal_configuration() {
             self.apply_terminal_configuration()?;
         }
 
-        let mut state = FeedbackState::new(password_feedback, self.needs_terminal_configuration());
+        let mut state = FeedbackState::new(password_feedback, self.needs_terminal_configuration())?;
 
         loop {
             let c = match self.read_char() {
@@ -136,6 +141,8 @@ trait RawPasswordInput {
                 // Ctrl-D: EOF when empty
                 CTRL_D => {
                     if state.is_empty() {
+                        let output = state.abort();
+                        self.write_output(output.as_str())?;
                         return Err(std::io::Error::new(
                             std::io::ErrorKind::UnexpectedEof,
                             "unexpected end of file",
@@ -183,54 +190,48 @@ trait RawPasswordInput {
             }
         }
 
-        Ok(state.into_password())
+        state.into_password()
     }
 }
 
 /// Reads a password from TTY using the given config
-pub fn read_password_with_config(config: Config<'_>) -> std::io::Result<String> {
+pub fn read_password_with_config(config: Config<'_>) -> std::io::Result<ShroudedString> {
     let password_feedback = config.password_feedback;
     let mut raw_mode_input = RawModeInput::new(config)?;
     raw_mode_input.read_password(password_feedback)
 }
 
 /// Reads a password from the TTY
-pub fn read_password() -> std::io::Result<String> {
+pub fn read_password() -> std::io::Result<ShroudedString> {
     read_password_with_config(ConfigBuilder::default().build())
 }
 
 /// Prompts on the TTY and then reads a password from TTY
-pub fn prompt_password(prompt: impl ToString) -> std::io::Result<String> {
+pub fn prompt_password(prompt: impl ToString) -> std::io::Result<ShroudedString> {
     prompt_password_with_config(prompt, ConfigBuilder::new().build())
 }
 
 /// Prompts and then reads a password using the given config
 pub fn prompt_password_with_config(
     prompt: impl ToString,
-    mut config: Config<'_>,
-) -> std::io::Result<String> {
-    let prompt = prompt.to_string();
-    match &mut config.output {
-        OutputTarget::FilePath(path) => {
-            let mut output = OpenOptions::new().write(true).open(path)?;
-            output.write_all(prompt.as_bytes())?;
-            output.flush()?;
-        }
-        OutputTarget::Writer(writer) => {
-            writer.write_all(prompt.as_bytes())?;
-            writer.flush()?;
-        }
-        OutputTarget::Void => {}
+    config: Config<'_>,
+) -> std::io::Result<ShroudedString> {
+    let password_feedback = config.password_feedback;
+    let mut raw_mode_input = RawModeInput::new(config)?;
+    // Before the prompt is shown, so nothing typed at it is echoed.
+    if raw_mode_input.needs_terminal_configuration() {
+        raw_mode_input.apply_terminal_configuration()?;
     }
-
-    read_password_with_config(config)
+    raw_mode_input.write_output(&prompt.to_string())?;
+    raw_mode_input.read_password(password_feedback)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shrouded::Expose;
     use std::fs;
-    use std::io::{self, Cursor};
+    use std::io::{self, Cursor, Write};
 
     #[test]
     fn test_read_password_with_config_with_input_file() {
@@ -244,7 +245,7 @@ mod tests {
             .build();
 
         let result = read_password_with_config(config);
-        assert_eq!("password", result.unwrap());
+        assert_eq!("password", result.unwrap().expose());
     }
 
     #[test]
@@ -255,7 +256,7 @@ mod tests {
             .build();
 
         let result = read_password_with_config(config);
-        assert_eq!("hello wo", result.unwrap());
+        assert_eq!("hello wo", result.unwrap().expose());
     }
 
     #[test]
@@ -265,7 +266,10 @@ mod tests {
             .output_discard()
             .build();
 
-        assert_eq!(read_password_with_config(config).unwrap(), "password");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "password"
+        );
     }
 
     #[test]
@@ -276,7 +280,10 @@ mod tests {
             .output_discard()
             .build();
 
-        assert_eq!(read_password_with_config(config).unwrap(), "password");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "password"
+        );
     }
 
     #[test]
@@ -302,7 +309,7 @@ mod tests {
             .build();
 
         let password = prompt_password_with_config("Password: ", config).unwrap();
-        assert_eq!(password, "password");
+        assert_eq!(password.expose(), "password");
         assert_eq!(
             String::from_utf8(output.into_inner()).unwrap(),
             "Password: "
@@ -317,7 +324,7 @@ mod tests {
             .build();
 
         let password = prompt_password_with_config("Password: ", config).unwrap();
-        assert_eq!(password, "password");
+        assert_eq!(password.expose(), "password");
     }
 
     #[test]
@@ -331,7 +338,7 @@ mod tests {
             .build();
 
         let password = prompt_password_with_config("Password: ", config).unwrap();
-        assert_eq!(password, "password");
+        assert_eq!(password.expose(), "password");
         assert_eq!(fs::read_to_string(&path).unwrap(), "Password: ");
     }
 
@@ -355,21 +362,30 @@ mod tests {
             .output_discard()
             .password_feedback_hide()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "password");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "password"
+        );
 
         let config = ConfigBuilder::new()
             .input_data("password\n")
             .output_discard()
             .password_feedback_mask('*')
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "password");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "password"
+        );
 
         let config = ConfigBuilder::new()
             .input_data("password\n")
             .output_discard()
             .password_feedback_partial_mask('*', 3)
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "password");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "password"
+        );
     }
 
     #[test]
@@ -399,7 +415,7 @@ mod tests {
             .input_data("abc\x08\x08x\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "ax");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "ax");
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -409,7 +425,7 @@ mod tests {
             .input_data("discarded\x15kept\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "kept");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "kept");
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -419,13 +435,16 @@ mod tests {
             .input_data("one two three\x17X\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "one two X");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "one two X"
+        );
 
         let config = ConfigBuilder::new()
             .input_data("single\x17\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "");
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -435,7 +454,7 @@ mod tests {
             .input_data("abc\x1b[Dd\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "abcd");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "abcd");
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -445,7 +464,10 @@ mod tests {
             .input_data("abc\x04def\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "abcdef");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "abcdef"
+        );
 
         let config = ConfigBuilder::new()
             .input_data("\x04")
@@ -462,29 +484,32 @@ mod tests {
             .input_data("a\x01b\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "ab");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "ab");
 
         let config = ConfigBuilder::new()
             .input_data("pässwörd\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "pässwörd");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "pässwörd"
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn test_read_password_with_config_eof_returns_typed_password() {
-        let config = ConfigBuilder::new()
-            .input_data("")
-            .output_discard()
-            .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "");
+        let config = ConfigBuilder::new().input_data("").output_discard().build();
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "");
 
         let config = ConfigBuilder::new()
             .input_data("partial")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "partial");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "partial"
+        );
     }
 
     #[cfg(target_family = "wasm")]
@@ -507,7 +532,10 @@ mod tests {
             .input_data("second\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "second");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "second"
+        );
 
         let mut input = Cursor::new("reader\n");
         let config = ConfigBuilder::new()
@@ -515,7 +543,10 @@ mod tests {
             .input_reader(&mut input)
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "reader");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "reader"
+        );
 
         let mut input = Cursor::new("reader\n");
         let config = ConfigBuilder::new()
@@ -523,7 +554,7 @@ mod tests {
             .input_data("data\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "data");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "data");
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("password.txt");
@@ -535,14 +566,14 @@ mod tests {
             .input_file_path(path.as_str())
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "file");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "file");
 
         let config = ConfigBuilder::new()
             .input_file_path(path.as_str())
             .input_data("data\n")
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "data");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "data");
 
         let mut input = Cursor::new("reader\n");
         let config = ConfigBuilder::new()
@@ -550,7 +581,10 @@ mod tests {
             .input_reader(&mut input)
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "reader");
+        assert_eq!(
+            read_password_with_config(config).unwrap().expose(),
+            "reader"
+        );
 
         let mut input = Cursor::new("reader\n");
         let config = ConfigBuilder::new()
@@ -558,7 +592,7 @@ mod tests {
             .input_file_path(path.as_str())
             .output_discard()
             .build();
-        assert_eq!(read_password_with_config(config).unwrap(), "file");
+        assert_eq!(read_password_with_config(config).unwrap().expose(), "file");
     }
 
     #[test]
@@ -571,14 +605,13 @@ mod tests {
             .output_writer(&mut second)
             .build();
         assert_eq!(
-            prompt_password_with_config("Prompt: ", config).unwrap(),
+            prompt_password_with_config("Prompt: ", config)
+                .unwrap()
+                .expose(),
             "password"
         );
         assert!(first.into_inner().is_empty());
-        assert_eq!(
-            String::from_utf8(second.into_inner()).unwrap(),
-            "Prompt: "
-        );
+        assert_eq!(String::from_utf8(second.into_inner()).unwrap(), "Prompt: ");
 
         let mut writer = Cursor::new(Vec::<u8>::new());
         let config = ConfigBuilder::new()
@@ -587,7 +620,9 @@ mod tests {
             .output_discard()
             .build();
         assert_eq!(
-            prompt_password_with_config("Prompt: ", config).unwrap(),
+            prompt_password_with_config("Prompt: ", config)
+                .unwrap()
+                .expose(),
             "password"
         );
         assert!(writer.into_inner().is_empty());
@@ -599,13 +634,12 @@ mod tests {
             .output_writer(&mut writer)
             .build();
         assert_eq!(
-            prompt_password_with_config("Prompt: ", config).unwrap(),
+            prompt_password_with_config("Prompt: ", config)
+                .unwrap()
+                .expose(),
             "password"
         );
-        assert_eq!(
-            String::from_utf8(writer.into_inner()).unwrap(),
-            "Prompt: "
-        );
+        assert_eq!(String::from_utf8(writer.into_inner()).unwrap(), "Prompt: ");
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("prompt-output.txt");
@@ -619,7 +653,9 @@ mod tests {
             .output_file_path(path.as_str())
             .build();
         assert_eq!(
-            prompt_password_with_config("Prompt: ", config).unwrap(),
+            prompt_password_with_config("Prompt: ", config)
+                .unwrap()
+                .expose(),
             "password"
         );
         assert!(writer.into_inner().is_empty());
@@ -633,13 +669,42 @@ mod tests {
             .output_writer(&mut writer)
             .build();
         assert_eq!(
-            prompt_password_with_config("Prompt: ", config).unwrap(),
+            prompt_password_with_config("Prompt: ", config)
+                .unwrap()
+                .expose(),
             "password"
         );
-        assert_eq!(
-            String::from_utf8(writer.into_inner()).unwrap(),
-            "Prompt: "
-        );
+        assert_eq!(String::from_utf8(writer.into_inner()).unwrap(), "Prompt: ");
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
+    }
+
+    #[test]
+    fn a_password_that_does_not_fit_is_an_error() {
+        let read = |len: usize| {
+            let input = format!("{}\n", "é".repeat(len));
+            read_password_with_config(
+                ConfigBuilder::new()
+                    .input_data(input)
+                    .output_discard()
+                    .build(),
+            )
+        };
+        assert_eq!(read(512).unwrap().expose(), "é".repeat(512));
+        assert_eq!(read(513).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn clearing_a_password_that_does_not_fit_starts_over() {
+        let read = |typed: String| {
+            let config = ConfigBuilder::new()
+                .input_data(typed)
+                .output_discard()
+                .build();
+            read_password_with_config(config)
+        };
+        let long = "x".repeat(1025);
+        assert_eq!(read(format!("{long}\x15ok\n")).unwrap().expose(), "ok");
+        // The characters that did not fit are lost, so this stays an error.
+        assert!(read(format!("{long}\x7F\x7F\n")).is_err());
     }
 }

@@ -1,6 +1,7 @@
 //! This test checks whether or not we can read from a reader when
 //! stdin is not a terminal.
 
+use shrouded::Expose;
 use std::io::Cursor;
 
 use rpassword::{ConfigBuilder, read_password_with_config};
@@ -41,13 +42,13 @@ fn can_read_from_redirected_input_many_times() {
         .output_discard()
         .build();
     let response = read_password_with_config(config).unwrap();
-    assert_eq!(response, "A mocked response.");
+    assert_eq!(response.expose(), "A mocked response.");
     let config = ConfigBuilder::new()
         .input_reader(&mut reader_lf)
         .output_discard()
         .build();
     let response = read_password_with_config(config).unwrap();
-    assert_eq!(response, "Another mocked response.");
+    assert_eq!(response.expose(), "Another mocked response.");
 }
 
 #[test]
@@ -60,7 +61,7 @@ fn can_read_from_input_ctrl_u() {
         .output_discard()
         .build();
     let response = read_password_with_config(config).unwrap();
-    assert_eq!(response, "Another mocked response.");
+    assert_eq!(response.expose(), "Another mocked response.");
 
     let mut reader_ctrl_u_at_end = Cursor::new(&b"A mocked response.\x15\n"[..]);
     let config = ConfigBuilder::new()
@@ -68,5 +69,5 @@ fn can_read_from_input_ctrl_u() {
         .output_discard()
         .build();
     let response = read_password_with_config(config).unwrap();
-    assert_eq!(response, "");
+    assert_eq!(response.expose(), "");
 }

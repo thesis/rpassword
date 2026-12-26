@@ -1,4 +1,5 @@
 use rpassword::ConfigBuilder;
+use rpassword::Expose;
 
 fn main() {
     println!("=== prompt_password_with_config(...) with no output ===");
@@ -9,7 +10,7 @@ fn main() {
         .output_discard()
         .build();
     match rpassword::prompt_password_with_config("Password: ", config) {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }

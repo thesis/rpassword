@@ -1,8 +1,8 @@
 use crate::RawPasswordInput;
-use crate::config::{Config, InputTarget};
+use crate::config::{Config, InputTarget, OutputTarget};
 use rtoolbox::fix_line_issues::fix_line_issues;
 use std::fs::OpenOptions;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 
 pub(crate) const DEFAULT_INPUT_PATH: &str = "/dev/stdin";
 pub(crate) const DEFAULT_OUTPUT_PATH: &str = "/dev/stdout";
@@ -34,7 +34,7 @@ impl RawPasswordInput for RawModeInput<'_> {
     fn read_password(
         &mut self,
         _password_feedback: crate::PasswordFeedback,
-    ) -> std::io::Result<String> {
+    ) -> std::io::Result<crate::ShroudedString> {
         let input: Box<dyn Read + '_> = match &mut self.config.input {
             InputTarget::FilePath(path) => Box::new(OpenOptions::new().read(true).open(path)?),
             InputTarget::Data(data) => Box::new(data),
@@ -43,11 +43,22 @@ impl RawPasswordInput for RawModeInput<'_> {
         let mut reader = BufReader::new(input);
         let mut line = String::new();
         reader.read_line(&mut line)?;
-        fix_line_issues(line)
+        crate::ShroudedString::new(fix_line_issues(line)?).map_err(io::Error::other)
     }
 
-    fn write_output(&mut self, _output: &str) -> std::io::Result<()> {
-        Ok(())
+    fn write_output(&mut self, output: &str) -> std::io::Result<()> {
+        match &mut self.config.output {
+            OutputTarget::FilePath(path) => {
+                let mut file = OpenOptions::new().write(true).open(path)?;
+                file.write_all(output.as_bytes())?;
+                file.flush()
+            }
+            OutputTarget::Writer(writer) => {
+                writer.write_all(output.as_bytes())?;
+                writer.flush()
+            }
+            OutputTarget::Void => Ok(()),
+        }
     }
 
     fn send_signal_sigint(&mut self) -> io::Result<()> {

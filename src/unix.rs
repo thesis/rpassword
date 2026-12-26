@@ -1,7 +1,9 @@
 use crate::RawPasswordInput;
 use crate::config::{Config, InputTarget, OutputTarget};
 use crate::utf8::read_char;
-use libc::{ECHO, ECHONL, ICANON, ISIG, TCSANOW, VMIN, VTIME, c_int, isatty, tcsetattr, termios};
+use libc::{
+    ECHO, ECHONL, ICANON, ISIG, TCSAFLUSH, TCSANOW, VMIN, VTIME, c_int, isatty, tcsetattr, termios,
+};
 use std::fs::OpenOptions;
 use std::io::{self, Cursor, Read, Write};
 use std::mem;
@@ -53,8 +55,10 @@ impl Drop for RawModeInput<'_> {
 impl<'a> RawModeInput<'a> {
     fn restore_terminal_configuration(&mut self) {
         if let (Some(fd), Some(term_orig)) = (self.input_fd, self.input_term_orig.as_mut()) {
+            // Discards what is still unread: after a paste of several lines,
+            // the shell would run the rest.
             unsafe {
-                tcsetattr(fd, TCSANOW, term_orig);
+                tcsetattr(fd, TCSAFLUSH, term_orig);
             }
         }
         if let (Some(fd), Some(term_orig)) = (self.output_fd, self.output_term_orig.as_mut()) {

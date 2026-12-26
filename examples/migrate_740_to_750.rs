@@ -6,6 +6,7 @@
 //! the 8.0 borrowed form as the migration reference while labeling the
 //! historical 7.5 owned API in comments.
 
+use rpassword::Expose;
 use rpassword::{ConfigBuilder, prompt_password_with_config, read_password_with_config};
 use std::io::Cursor;
 
@@ -14,7 +15,7 @@ use std::io::Cursor;
 fn old_usage() {
     let mut input = Cursor::new("my-password\n");
     let password = rpassword::read_password_from_bufread(&mut input).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 
     let mut input = Cursor::new("my-password\r\n");
     let mut output = Cursor::new(Vec::<u8>::new());
@@ -24,7 +25,7 @@ fn old_usage() {
         "Your password: ",
     )
     .unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 }
 
 // Historical (7.5): owned reader/writer usage (does not compile on 8.0).
@@ -34,14 +35,14 @@ fn owned_usage() {
         .output_discard()
         .build();
     let password = read_password_with_config(config).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 
     let config = ConfigBuilder::new()
         .input_reader(Cursor::new("my-password\r\n"))
         .output_writer(Cursor::new(Vec::<u8>::new()))
         .build();
     let password = prompt_password_with_config("Your password: ", config).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 }
 */
 
@@ -55,7 +56,7 @@ fn read_password_from_reader() {
         .build();
 
     match read_password_with_config(config) {
-        Ok(password) => println!("You entered: '{}'", password),
+        Ok(password) => println!("You entered: '{}'", password.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }
@@ -71,7 +72,7 @@ fn prompt_password_to_writer() {
 
     match prompt_password_with_config("Your password: ", config) {
         Ok(password) => {
-            println!("You entered: '{}'", password);
+            println!("You entered: '{}'", password.expose());
             println!(
                 "Prompt written: '{}'",
                 String::from_utf8_lossy(&output.into_inner())
