@@ -18,11 +18,10 @@ Then use it in your code:
 
 ```rust
 use std::io::{Cursor, Write};
-use rpassword::{ConfigBuilder};
+use rpassword::{ConfigBuilder, Expose};
 
 fn main() {
     // By default, reads and writes to the console, hides password as it is typed 
-    use rpassword::Expose;
     let password = rpassword::prompt_password("Your password: ").unwrap();
     println!("Your password is {}", password.expose());
     
@@ -34,7 +33,6 @@ fn main() {
          .password_feedback_mask('*')
          .build();
     
-     use rpassword::Expose;
      let password = rpassword::read_password_with_config(config).unwrap();
      println!("Your password is {}", password.expose());
 }
