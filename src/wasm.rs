@@ -34,7 +34,7 @@ impl RawPasswordInput for RawModeInput<'_> {
     fn read_password(
         &mut self,
         _password_feedback: crate::PasswordFeedback,
-    ) -> std::io::Result<String> {
+    ) -> std::io::Result<crate::ShroudedString> {
         let input: Box<dyn Read + '_> = match &mut self.config.input {
             InputTarget::FilePath(path) => Box::new(OpenOptions::new().read(true).open(path)?),
             InputTarget::Data(data) => Box::new(data),

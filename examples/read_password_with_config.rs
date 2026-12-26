@@ -1,4 +1,5 @@
 use rpassword::ConfigBuilder;
+use rpassword::Expose;
 use std::io::{self, Write};
 
 fn prompt(s: &str) {
@@ -11,7 +12,7 @@ fn main() {
     let config = ConfigBuilder::new().password_feedback_hide().build();
     prompt("Password: ");
     match rpassword::read_password_with_config(config) {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 
@@ -19,7 +20,7 @@ fn main() {
     let config = ConfigBuilder::new().password_feedback_mask('*').build();
     prompt("Password: ");
     match rpassword::read_password_with_config(config) {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 
@@ -27,7 +28,7 @@ fn main() {
     let config = ConfigBuilder::new().password_feedback_mask('#').build();
     prompt("Password: ");
     match rpassword::read_password_with_config(config) {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 
@@ -37,7 +38,7 @@ fn main() {
         .build();
     prompt("Password: ");
     match rpassword::read_password_with_config(config) {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }

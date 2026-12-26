@@ -1,3 +1,4 @@
+use rpassword::Expose;
 use rpassword::read_password;
 use std::io::{self, Write};
 
@@ -10,7 +11,7 @@ fn main() {
     println!("=== read_password() ===");
     prompt("Password: ");
     match read_password() {
-        Ok(pass) => println!("You entered: '{}'", pass),
+        Ok(pass) => println!("You entered: '{}'", pass.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }

@@ -4,6 +4,7 @@
 //! The 7.4 wrappers are removed in 8.0, and 8.0's `input_reader` and
 //! `output_writer` borrow `&mut` streams, so bind readers and writers first.
 
+use rpassword::Expose;
 use rpassword::{ConfigBuilder, prompt_password_with_config, read_password_with_config};
 use std::io::Cursor;
 
@@ -12,7 +13,7 @@ use std::io::Cursor;
 fn old_usage() {
     let mut input = Cursor::new("my-password\n");
     let password = rpassword::read_password_from_bufread(&mut input).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 
     let mut input = Cursor::new("my-password\r\n");
     let mut output = Cursor::new(Vec::<u8>::new());
@@ -22,7 +23,7 @@ fn old_usage() {
         "Your password: ",
     )
     .unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 }
 */
 
@@ -35,7 +36,7 @@ fn read_password_from_reader() {
         .build();
 
     match read_password_with_config(config) {
-        Ok(password) => println!("You entered: '{}'", password),
+        Ok(password) => println!("You entered: '{}'", password.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }
@@ -51,7 +52,7 @@ fn prompt_password_to_writer() {
 
     match prompt_password_with_config("Your password: ", config) {
         Ok(password) => {
-            println!("You entered: '{}'", password);
+            println!("You entered: '{}'", password.expose());
             println!(
                 "Prompt written: '{}'",
                 String::from_utf8_lossy(&output.into_inner())

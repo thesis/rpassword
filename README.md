@@ -22,8 +22,9 @@ use rpassword::{ConfigBuilder};
 
 fn main() {
     // By default, reads and writes to the console, hides password as it is typed 
+    use rpassword::Expose;
     let password = rpassword::prompt_password("Your password: ").unwrap();
-    println!("Your password is {}", password);
+    println!("Your password is {}", password.expose());
     
     // Behavior is customizable to accommodate custom use-cases and testing
     // See documentation for more details
@@ -33,8 +34,9 @@ fn main() {
          .password_feedback_mask('*')
          .build();
     
+     use rpassword::Expose;
      let password = rpassword::read_password_with_config(config).unwrap();
-     println!("Your password is {}", password);
+     println!("Your password is {}", password.expose());
 }
 ```
 

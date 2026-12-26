@@ -1,22 +1,26 @@
 use crate::config::PasswordFeedback;
-use rtoolbox::safe_string::SafeString;
+use crate::locked::LockedString;
+use shrouded::ShroudedString;
 use std::cmp::min;
 
 pub struct FeedbackState {
-    password: SafeString,
+    password: LockedString,
     needs_terminal_configuration: bool,
     displayed_count: usize,
     feedback: PasswordFeedback,
 }
 
 impl FeedbackState {
-    pub fn new(feedback: PasswordFeedback, needs_terminal_configuration: bool) -> Self {
-        FeedbackState {
-            password: SafeString::new(),
+    pub fn new(
+        feedback: PasswordFeedback,
+        needs_terminal_configuration: bool,
+    ) -> std::io::Result<Self> {
+        Ok(FeedbackState {
+            password: LockedString::new()?,
             needs_terminal_configuration,
             displayed_count: 0,
             feedback,
-        }
+        })
     }
 
     pub fn push_char(&mut self, c: char) -> String {
@@ -65,7 +69,7 @@ impl FeedbackState {
     }
 
     pub fn clear(&mut self) -> String {
-        self.password = SafeString::new();
+        self.password.truncate(0);
 
         if !self.needs_terminal_configuration {
             return String::new();
@@ -77,7 +81,7 @@ impl FeedbackState {
     }
 
     pub fn clear_til_last_space(&mut self) -> String {
-        let mut trimmed = self.password.as_str().trim_end();
+        let mut trimmed = self.password.trim_end();
 
         match trimmed.rfind(' ') {
             Some(last_space_position) => {
@@ -90,7 +94,8 @@ impl FeedbackState {
 
         let new_displayed_count = trimmed.chars().count();
         let removed_chars = self.password.chars().count() - trimmed.chars().count();
-        self.password = trimmed.to_string().into();
+        let kept = trimmed.len();
+        self.password.truncate(kept);
 
         if !self.needs_terminal_configuration {
             return String::new();
@@ -102,7 +107,7 @@ impl FeedbackState {
     }
 
     pub fn abort(&mut self) -> String {
-        self.password = SafeString::new();
+        self.password.truncate(0);
 
         if !self.needs_terminal_configuration {
             return String::new();
@@ -124,8 +129,8 @@ impl FeedbackState {
         self.password.is_empty()
     }
 
-    pub fn into_password(self) -> String {
-        self.password.into_inner()
+    pub fn into_password(self) -> std::io::Result<ShroudedString> {
+        self.password.finish()
     }
 }
 
@@ -134,58 +139,60 @@ mod tests {
     mod with_terminal_configuration {
         use crate::config::PasswordFeedback;
         use crate::feedback::FeedbackState;
+        use shrouded::Expose;
 
         #[test]
         fn feedback_state_mask_star() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             assert_eq!(state.push_char('a'), "*");
             assert_eq!(state.push_char('b'), "*");
             assert_eq!(state.push_char('🚲'), "*");
             assert_eq!(state.push_char('🚲'), "*");
             assert_eq!(state.pop_char(), "\x08 \x08");
-            assert_eq!(state.into_password(), "ab🚲");
+            assert_eq!(state.into_password().unwrap().expose(), "ab🚲");
         }
 
         #[test]
         fn feedback_state_mask_hash() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('#'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('#'), true).unwrap();
             assert_eq!(state.push_char('x'), "#");
             assert_eq!(state.push_char('y'), "#");
             assert_eq!(state.push_char('🚲'), "#");
             assert_eq!(state.push_char('🚲'), "#");
-            assert_eq!(state.into_password(), "xy🚲🚲");
+            assert_eq!(state.into_password().unwrap().expose(), "xy🚲🚲");
         }
 
         #[test]
         fn feedback_state_hide() {
-            let mut state = FeedbackState::new(PasswordFeedback::Hide, true);
+            let mut state = FeedbackState::new(PasswordFeedback::Hide, true).unwrap();
             assert!(state.push_char('a').is_empty());
             assert!(state.push_char('b').is_empty());
             assert!(state.push_char('🚲').is_empty());
             assert!(state.pop_char().is_empty());
-            assert_eq!(state.into_password(), "ab");
+            assert_eq!(state.into_password().unwrap().expose(), "ab");
         }
 
         #[test]
         fn feedback_state_partial_mask() {
-            let mut state = FeedbackState::new(PasswordFeedback::PartialMask('*', 3), true);
+            let mut state =
+                FeedbackState::new(PasswordFeedback::PartialMask('*', 3), true).unwrap();
             assert_eq!(state.push_char('a'), "a");
             assert_eq!(state.push_char('b'), "b");
             assert_eq!(state.push_char('c'), "c");
             assert_eq!(state.push_char('🚲'), "*");
             assert_eq!(state.push_char('🚲'), "*");
-            assert_eq!(state.into_password(), "abc🚲🚲");
+            assert_eq!(state.into_password().unwrap().expose(), "abc🚲🚲");
         }
 
         #[test]
         fn feedback_state_backspace_empty() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             assert!(state.pop_char().is_empty());
         }
 
         #[test]
         fn feedback_state_clear() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -196,7 +203,7 @@ mod tests {
 
         #[test]
         fn feedback_state_clear_til_last_space() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -210,12 +217,12 @@ mod tests {
                 state.clear_til_last_space(),
                 "\x08 \x08\x08 \x08\x08 \x08\x08 \x08\x08 \x08"
             );
-            assert_eq!(state.into_password(), "abc ");
+            assert_eq!(state.into_password().unwrap().expose(), "abc ");
         }
 
         #[test]
         fn feedback_state_abort() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -225,74 +232,77 @@ mod tests {
 
         #[test]
         fn feedback_state_finish() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), true).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
             assert_eq!(state.finish(), "\n");
-            assert_eq!(state.into_password(), "abc");
+            assert_eq!(state.into_password().unwrap().expose(), "abc");
         }
 
         #[test]
         fn feedback_state_partial_mask_zero() {
-            let mut state = FeedbackState::new(PasswordFeedback::PartialMask('*', 0), true);
+            let mut state =
+                FeedbackState::new(PasswordFeedback::PartialMask('*', 0), true).unwrap();
             assert_eq!(state.push_char('a'), "*");
             assert_eq!(state.push_char('b'), "*");
-            assert_eq!(state.into_password(), "ab");
+            assert_eq!(state.into_password().unwrap().expose(), "ab");
         }
     }
 
     mod without_terminal_configuration {
         use crate::config::PasswordFeedback;
         use crate::feedback::FeedbackState;
+        use shrouded::Expose;
 
         #[test]
         fn feedback_state_mask_star() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             assert_eq!(state.push_char('a'), "");
             assert_eq!(state.push_char('b'), "");
             assert_eq!(state.push_char('c'), "");
             assert_eq!(state.pop_char(), "");
-            assert_eq!(state.into_password(), "ab");
+            assert_eq!(state.into_password().unwrap().expose(), "ab");
         }
 
         #[test]
         fn feedback_state_mask_hash() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('#'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('#'), false).unwrap();
             assert_eq!(state.push_char('x'), "");
             assert_eq!(state.push_char('y'), "");
-            assert_eq!(state.into_password(), "xy");
+            assert_eq!(state.into_password().unwrap().expose(), "xy");
         }
 
         #[test]
         fn feedback_state_hide() {
-            let mut state = FeedbackState::new(PasswordFeedback::Hide, false);
+            let mut state = FeedbackState::new(PasswordFeedback::Hide, false).unwrap();
             assert!(state.push_char('a').is_empty());
             assert!(state.push_char('b').is_empty());
             assert!(state.pop_char().is_empty());
-            assert_eq!(state.into_password(), "a");
+            assert_eq!(state.into_password().unwrap().expose(), "a");
         }
 
         #[test]
         fn feedback_state_partial_mask() {
-            let mut state = FeedbackState::new(PasswordFeedback::PartialMask('*', 3), false);
+            let mut state =
+                FeedbackState::new(PasswordFeedback::PartialMask('*', 3), false).unwrap();
             assert_eq!(state.push_char('a'), "");
             assert_eq!(state.push_char('b'), "");
             assert_eq!(state.push_char('c'), "");
             assert_eq!(state.push_char('d'), "");
             assert_eq!(state.push_char('e'), "");
-            assert_eq!(state.into_password(), "abcde");
+            assert_eq!(state.into_password().unwrap().expose(), "abcde");
         }
 
         #[test]
         fn feedback_state_backspace_empty() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             assert!(state.pop_char().is_empty());
         }
 
         #[test]
         fn feedback_state_clear() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -302,7 +312,7 @@ mod tests {
 
         #[test]
         fn feedback_state_clear_til_last_space() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -313,12 +323,12 @@ mod tests {
             state.push_char(' ');
             state.push_char(' ');
             assert_eq!(state.clear_til_last_space(), "");
-            assert_eq!(state.into_password(), "abc ");
+            assert_eq!(state.into_password().unwrap().expose(), "abc ");
         }
 
         #[test]
         fn feedback_state_abort() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
@@ -328,20 +338,21 @@ mod tests {
 
         #[test]
         fn feedback_state_finish() {
-            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false);
+            let mut state = FeedbackState::new(PasswordFeedback::Mask('*'), false).unwrap();
             state.push_char('a');
             state.push_char('b');
             state.push_char('c');
             assert_eq!(state.finish(), "");
-            assert_eq!(state.into_password(), "abc");
+            assert_eq!(state.into_password().unwrap().expose(), "abc");
         }
 
         #[test]
         fn feedback_state_partial_mask_zero() {
-            let mut state = FeedbackState::new(PasswordFeedback::PartialMask('*', 0), false);
+            let mut state =
+                FeedbackState::new(PasswordFeedback::PartialMask('*', 0), false).unwrap();
             assert_eq!(state.push_char('a'), "");
             assert_eq!(state.push_char('b'), "");
-            assert_eq!(state.into_password(), "ab");
+            assert_eq!(state.into_password().unwrap().expose(), "ab");
         }
     }
 }

@@ -4,6 +4,7 @@
 //! The 7.5 owned form does not compile on 8.0, so it is shown in comments;
 //! the runnable functions below use the 8.0 borrowed form.
 
+use rpassword::Expose;
 use rpassword::{ConfigBuilder, prompt_password_with_config, read_password_with_config};
 use std::io::Cursor;
 
@@ -15,14 +16,14 @@ fn old_usage() {
         .output_discard()
         .build();
     let password = read_password_with_config(config).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 
     let config = ConfigBuilder::new()
         .input_reader(Cursor::new("my-password\r\n"))
         .output_writer(Cursor::new(Vec::<u8>::new()))
         .build();
     let password = prompt_password_with_config("Your password: ", config).unwrap();
-    println!("Your password is '{}'", password);
+    println!("Your password is '{}'", password.expose());
 }
 */
 
@@ -35,7 +36,7 @@ fn read_password_from_reader() {
         .build();
 
     match read_password_with_config(config) {
-        Ok(password) => println!("You entered: '{}'", password),
+        Ok(password) => println!("You entered: '{}'", password.expose()),
         Err(e) => eprintln!("Error: {}", e),
     }
 }
@@ -51,7 +52,7 @@ fn prompt_password_to_writer() {
 
     match prompt_password_with_config("Your password: ", config) {
         Ok(password) => {
-            println!("You entered: '{}'", password);
+            println!("You entered: '{}'", password.expose());
             println!(
                 "Prompt written: '{}'",
                 String::from_utf8_lossy(&output.into_inner())
